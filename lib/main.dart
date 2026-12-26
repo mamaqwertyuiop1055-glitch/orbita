@@ -2,13 +2,29 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 
-// Вставьте свои данные из Supabase
 const url = 'https://vowutamdksyqpfubgcjv.supabase.co';
 const apiKey = 'sb_publishable_Vw2oxQjQ1g6IwTpTNurAtA_zambIkEY';
 
 const staffApp = bool.fromEnvironment('STAFF');
-const card = Color(0xFF141414), pill = Color(0xFF1C1C1E), soft = Color(0xFF8E8E93);
+const panel = Color(0xFF17161F), pill = Color(0xFF242230), soft = Color(0xFF9895A6);
+const accent = Color(0xFF9B7BFF);
+const skins = [
+  [Color(0xFF6A4CFF), Color(0xFFFF5F8F)],
+  [Color(0xFF0F2A4A), Color(0xFF2FD3C6)],
+  [Color(0xFFFF8A4C), Color(0xFF7A1F6B)],
+];
+
+/// Сессия и настройки хранятся в папке приложения.
+final store = File('${Directory.systemTemp.parent.path}/Documents/session.json');
 String token = '';
+int skin = 0;
+bool hidden = false;
+
+void save() {
+  try {
+    store.writeAsStringSync(jsonEncode({'token': token, 'skin': skin, 'hidden': hidden}));
+  } catch (_) {}
+}
 
 Future<Map> api(String a, [Map p = const {}]) async {
   final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
@@ -24,20 +40,32 @@ Future<Map> api(String a, [Map p = const {}]) async {
     return j;
   } on String {
     rethrow;
-  } catch (_) {
+  } catch (e) {
     throw 'Нет связи с банком';
   } finally {
     c.close();
   }
 }
 
-void main() => runApp(MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-        colorScheme: const ColorScheme.dark(primary: Colors.white, onPrimary: Colors.black, surface: Colors.black),
-        scaffoldBackgroundColor: Colors.black,
-        splashFactory: NoSplash.splashFactory),
-    home: const Bank()));
+void main() {
+  try {
+    final s = jsonDecode(store.readAsStringSync());
+    token = s['token'] ?? '';
+    skin = s['skin'] ?? 0;
+    hidden = s['hidden'] ?? false;
+  } catch (_) {}
+  runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+          colorScheme: const ColorScheme.dark(primary: accent, onPrimary: Colors.white, surface: Color(0xFF0C0B11)),
+          scaffoldBackgroundColor: const Color(0xFF0C0B11),
+          splashFactory: NoSplash.splashFactory),
+      home: const Bank()));
+}
+
+String last4(Object? c) => '•• ${'$c'.substring('$c'.length - 4)}';
+String spaced(Object? c) => '$c'.replaceAllMapped(RegExp('.{4}'), (m) => '${m[0]} ');
+String sum(Object? n) => '$n'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ' ');
 
 class Bank extends StatefulWidget {
   const Bank({super.key});
@@ -45,45 +73,66 @@ class Bank extends StatefulWidget {
   State<Bank> createState() => _BankState();
 }
 
-class _BankState extends State<Bank> {
+class _BankState extends State<Bank> with WidgetsBindingObserver {
   Map? data;
-  bool busy = false;
+  bool busy = false, show = false;
+  int tab = 0;
+  String login = '', pass = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (token.isNotEmpty) run('home');
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed && token.isNotEmpty) run('home');
+  }
 
   void say(Object t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$t')));
 
-  Future<void> run(String a, [Map p = const {}]) async {
-    if (busy) return;
+  void logout() => setState(() {
+        data = null;
+        token = '';
+        tab = 0;
+        save();
+      });
+
+  Future<bool> run(String a, [Map p = const {}]) async {
+    if (busy) return false;
     setState(() => busy = true);
+    var ok = false;
     try {
       final r = await api(a, p);
       if (a == 'login') {
         if ((r['role'] != 'client') != staffApp) throw 'Это вход для другого приложения';
         token = r['token'];
+        save();
       }
-      data = await api('home');
+      ok = true;
+      data = a == 'home' ? r : await api('home');
     } catch (e) {
-      if ('$e' == 'Войдите заново') data = null;
+      if ('$e' == 'Войдите заново') logout();
       if (mounted) say(e);
     }
     if (mounted) setState(() => busy = false);
+    return ok;
   }
 
-  /// Шторка с полями ввода; возвращает null, если закрыли.
-  Future<List<String>?> ask(String title, List<String> labels) {
-    final v = List.filled(labels.length, '');
-    return showModalBottomSheet<List<String>>(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: card,
-        builder: (c) => Padding(
-            padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(c).bottom + 30),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-              for (var i = 0; i < labels.length; i++) input(labels[i], (s) => v[i] = s.trim()),
-              const SizedBox(height: 14),
-              button('Готово', () => Navigator.pop(c, v)),
-            ])));
-  }
+  Future<T?> sheet<T>(Widget Function(BuildContext) body) => showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: panel,
+      builder: (c) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 24, 20, MediaQuery.viewInsetsOf(c).bottom + 34), child: body(c)));
 
   Widget input(String hint, ValueChanged<String> f) => Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -91,144 +140,273 @@ class _BankState extends State<Bank> {
           onChanged: f,
           autocorrect: false,
           obscureText: hint.startsWith('Пароль'),
-          keyboardType: hint == 'Сумма' ? TextInputType.number : null,
+          keyboardType: hint == 'Сумма' || hint == 'Номер карты' ? TextInputType.number : null,
           decoration: InputDecoration(
               hintText: hint,
               filled: true,
               fillColor: pill,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide.none))));
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none))));
 
-  Widget button(String t, VoidCallback f) => FilledButton(onPressed: busy ? null : f, child: Text(t));
+  Widget big(String t, VoidCallback f) => Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: SizedBox(
+          width: double.infinity,
+          height: 54,
+          child: FilledButton(
+              onPressed: busy ? null : f,
+              style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+              child: Text(t, style: const TextStyle(fontSize: 16)))));
 
-  Widget tile(String a, String b, {Widget? end, VoidCallback? tap}) => Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(22)),
-      child: ListTile(title: Text(a), subtitle: Text(b, style: const TextStyle(color: soft)), trailing: end, onTap: tap));
+  Widget title(String t) => Text(t, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800));
 
-  Widget head(String t) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Text(t, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)));
-
-  Widget hero(String label, String value, String foot) => Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(28),
-          gradient: const LinearGradient(colors: [Color(0xFF6A4CFF), Color(0xFFFF5F8F), Color(0xFFFFA45C)])),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(label),
-        Text(value, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 18),
-        Text(foot, style: const TextStyle(letterSpacing: 1.5)),
-      ]));
-
-  Future<void> money(String kind) async {
-    final v = await ask(kind == 'deposit' ? 'Пополнить' : 'Вывести', ['Сумма', 'Телефон или Telegram']);
-    if (v != null) run('request', {'kind': kind, 'amount': int.tryParse(v[0]), 'contact': v[1]});
+  Future<List<String>?> ask(String t, List<String> labels) {
+    final v = List.filled(labels.length, '');
+    return sheet<List<String>>((c) => Column(children: [
+          title(t),
+          for (var i = 0; i < labels.length; i++) input(labels[i], (s) => v[i] = s.trim()),
+          big('Продолжить', () => Navigator.pop(c, v)),
+        ]));
   }
 
-  List<Widget> client(Map d) => [
-        hero(d['name'], '${d['balance']} R', '${d['card']}'.replaceAllMapped(RegExp('.{4}'), (m) => '${m[0]} ')),
-        if (d['frozen'] != null) tile('Счёт заморожен', d['frozen']),
-        const SizedBox(height: 12),
-        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-          button('Пополнить', () => money('deposit')),
-          button('Перевести', () async {
-            final v = await ask('Перевод по номеру карты', ['Номер карты', 'Сумма']);
-            if (v != null) run('transfer', {'card': v[0], 'amount': int.tryParse(v[1])});
-          }),
-          button('Вывести', () => money('withdraw')),
-        ]),
-        head('Заявки'),
-        for (final r in d['requests'])
-          tile('${r['kind'] == 'deposit' ? 'Пополнение' : 'Вывод'} · ${r['amount']} R',
-              {'wait': 'Ждёт сотрудника', 'done': 'Выполнена', 'no': 'Отклонена: ${r['note'] ?? ''}'}[r['status']]!),
-        head('История'),
-        for (final o in d['ops'])
-          tile(o['title'], '${o['at']}'.substring(0, 10), end: Text('${o['sum'] > 0 ? '+' : ''}${o['sum']} R')),
-      ];
+  Widget block(String? t, List<Widget> children) => Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(26)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (t != null) title(t),
+        ...children,
+      ]));
 
-  List<Widget> staff(Map d) {
-    final boss = d['role'] == 'manager';
-    return [
-      hero('Всего на счетах', '${d['total']} R', boss ? 'МЕНЕДЖЕР' : 'СОТРУДНИК'),
-      const SizedBox(height: 12),
-      Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-        button('Открыть счёт', () async {
-          final v = await ask('Новый клиент', ['Учебный ID (выдуманный)', 'Имя', 'Пароль']);
-          if (v != null) run('open', {'login': v[0], 'name': v[1], 'pass': v[2]});
-        }),
-        if (boss)
-          button('Нанять', () async {
-            final v = await ask('Новый сотрудник', ['Логин', 'Имя', 'Пароль']);
-            if (v != null) run('hire', {'login': v[0], 'name': v[1], 'pass': v[2]});
-          }),
-        if (boss)
-          button('Лимит', () async {
-            final v = await ask('Лимит одного перевода', ['Сумма']);
-            if (v != null) run('limit', {'amount': int.tryParse(v[0])});
-          }),
-      ]),
-      head('Заявки'),
+  Widget row(IconData i, String a, String b, {Widget? end, VoidCallback? tap}) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: CircleAvatar(backgroundColor: pill, child: Icon(i, color: accent)),
+      title: Text(a),
+      subtitle: b.isEmpty ? null : Text(b, style: const TextStyle(color: soft)),
+      trailing: end,
+      onTap: tap);
+
+  Widget cardFace(Map d, {bool full = false}) => AspectRatio(
+      aspectRatio: 1.6,
+      child: Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: skins[skin])),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text('Орбита', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+              Text('УЧЕБНАЯ'),
+            ]),
+            const Spacer(),
+            Text(full ? spaced(d['card']) : last4(d['card']),
+                style: const TextStyle(fontSize: 20, letterSpacing: 1.5)),
+            Text(d['name']),
+          ])));
+
+  void openCard(Map d) {
+    show = false;
+    sheet((c) => StatefulBuilder(
+        builder: (c, set) => Column(children: [
+              cardFace(d, full: show),
+              TextButton(onPressed: () => set(() => show = !show), child: Text(show ? 'Скрыть номер' : 'Показать номер')),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var i = 0; i < skins.length; i++)
+                  GestureDetector(
+                      onTap: () {
+                        set(() => skin = i);
+                        setState(save);
+                      },
+                      child: Container(
+                          width: 46,
+                          height: 46,
+                          margin: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              gradient: LinearGradient(colors: skins[i]),
+                              border: Border.all(width: 2, color: skin == i ? Colors.white : Colors.transparent)))),
+              ]),
+              row(Icons.account_balance_wallet_outlined, '${sum(d['balance'])} R', 'Счёт карты'),
+              row(Icons.shield_outlined, d['frozen'] == null ? 'Счёт активен' : 'Счёт заморожен', d['frozen'] ?? ''),
+            ])));
+  }
+
+  Future<void> transfer() async {
+    final v = await ask('Перевод по номеру карты', ['Номер карты', 'Сумма']);
+    final n = v == null ? null : int.tryParse(v[1]);
+    if (v == null || !mounted) return;
+    if (n == null || n < 1 || v[0].length < 4) return say('Проверьте номер и сумму');
+    final yes = await sheet<bool>((c) => Column(children: [
+          title('Подтверждение'),
+          row(Icons.credit_card, spaced(v[0].replaceAll(' ', '')), 'Карта получателя'),
+          row(Icons.payments_outlined, '${sum(n)} R', 'Сумма'),
+          big('Перевести', () => Navigator.pop(c, true)),
+        ]));
+    if (yes == true && await run('transfer', {'card': v[0], 'amount': n})) done('Перевод выполнен');
+  }
+
+  Future<void> request(String kind) async {
+    final v = await ask(kind == 'deposit' ? 'Пополнить' : 'Вывести', ['Сумма', 'Телефон или Telegram']);
+    if (v == null) return;
+    if (await run('request', {'kind': kind, 'amount': int.tryParse(v[0]), 'contact': v[1]})) done('Заявка отправлена');
+  }
+
+  void done(String t) {
+    if (!mounted) return;
+    sheet((c) => Column(children: [
+          const Icon(Icons.check_circle_rounded, size: 90, color: accent),
+          const SizedBox(height: 12),
+          title(t),
+          big('На главную', () => Navigator.pop(c)),
+        ]));
+  }
+
+  Widget action(IconData i, String t, VoidCallback f) => Expanded(
+      child: GestureDetector(
+          onTap: f,
+          child: Container(
+              margin: const EdgeInsets.all(4),
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              decoration: BoxDecoration(color: pill, borderRadius: BorderRadius.circular(20)),
+              child: Column(children: [Icon(i), const SizedBox(height: 6), Text(t)]))));
+
+  List<Widget> client(Map d) {
+    final history = [
+      for (final o in d['ops'])
+        row(o['sum'] > 0 ? Icons.south_west : Icons.north_east, o['title'], '${o['at']}'.substring(0, 10),
+            end: Text('${o['sum'] > 0 ? '+' : '−'}${sum(o['sum'].abs())} R',
+                style: TextStyle(fontSize: 16, color: o['sum'] > 0 ? const Color(0xFF5BE3A8) : Colors.white)))
+    ];
+    final requests = [
       for (final r in d['requests'])
-        tile('${r['kind'] == 'deposit' ? 'Пополнить' : 'Вывести'} ${r['amount']} R · ${r['name']}', 'Связь: ${r['contact']}',
-            end: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(icon: const Icon(Icons.check_rounded), onPressed: () => run('decide', {'id': r['id'], 'ok': true})),
-              IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () async {
-                    final v = await ask('Отклонить', ['Причина']);
-                    if (v != null) run('decide', {'id': r['id'], 'ok': false, 'note': v[0]});
-                  }),
-            ])),
-      head(boss ? 'Люди' : 'Клиенты'),
-      for (final u in d['users'])
-        tile('${u['name']} · ${u['login']}',
-            u['role'] == 'client'
-                ? '${u['balance']} R · ${u['card']}${u['frozen'] == null ? '' : '\nЗаморожен: ${u['frozen']}'}'
-                : '${u['role']}${u['active'] ? '' : ' · отключён'}', tap: () async {
-          if (u['role'] == 'staff') run('fire', {'id': u['id']});
-          if (u['role'] == 'client') {
-            final v = await ask('Заморозка (пусто = разморозить)', ['Причина']);
-            if (v != null) run('freeze', {'id': u['id'], 'note': v[0]});
-          }
-        }),
-      head('Крупные операции'),
-      for (final s in d['suspicious']) tile('${s['amount']} R', s['name']),
-      if (boss) head('Журнал'),
-      if (boss) for (final j in d['journal']) tile(j['who'], j['what']),
+        row(r['status'] == 'wait' ? Icons.schedule : r['status'] == 'done' ? Icons.check : Icons.close,
+            '${r['kind'] == 'deposit' ? 'Пополнение' : 'Вывод'} · ${sum(r['amount'])} R',
+            r['status'] == 'wait' ? 'Ждёт сотрудника' : r['status'] == 'done' ? 'Выполнена' : 'Отклонена: ${r['note'] ?? ''}')
+    ];
+    if (tab == 1) return [block('История', history)];
+    if (tab == 2) return [block('Заявки', requests)];
+    return [
+      const Text('В кошельке', style: TextStyle(color: soft)),
+      Row(children: [
+        Text(hidden ? '••••••' : '${sum(d['balance'])} R', style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w800)),
+        const Spacer(),
+        IconButton(
+            onPressed: () => setState(() {
+                  hidden = !hidden;
+                  save();
+                }),
+            icon: Icon(hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined)),
+      ]),
+      GestureDetector(onTap: () => openCard(d), child: cardFace(d)),
+      const SizedBox(height: 8),
+      Row(children: [
+        action(Icons.add, 'Пополнить', () => request('deposit')),
+        action(Icons.arrow_forward, 'Перевести', transfer),
+        action(Icons.arrow_upward, 'Вывести', () => request('withdraw')),
+      ]),
+      if (d['frozen'] != null) block(null, [row(Icons.lock_outline, 'Счёт заморожен', d['frozen'])]),
+      block('История', history.isEmpty ? [const Text('Пока пусто', style: TextStyle(color: soft))] : history.take(3).toList()),
     ];
   }
 
-  String login = '', pass = '';
+  Future<void> create(String a, String t) async {
+    final v = await ask(t, ['Логин', 'Имя', 'Пароль (от 6 знаков)']);
+    if (v != null && await run(a, {'login': v[0], 'name': v[1], 'pass': v[2]})) done('Готово');
+  }
+
+  List<Widget> staff(Map d) {
+    final boss = d['role'] == 'manager';
+    if (tab == 1) {
+      return [
+        big('Открыть счёт', () => create('open', 'Новый клиент')),
+        if (boss) big('Нанять сотрудника', () => create('hire', 'Новый сотрудник')),
+        block(boss ? 'Люди' : 'Клиенты', [
+          for (final u in d['users'])
+            row(u['role'] == 'client' ? Icons.person_outline : Icons.badge_outlined, '${u['name']} · ${u['login']}',
+                u['role'] == 'client'
+                    ? '${sum(u['balance'])} R · ${spaced(u['card'])}${u['frozen'] == null ? '' : '\nЗаморожен: ${u['frozen']}'}'
+                    : '${u['role']}${u['active'] ? '' : ' · отключён'}', tap: () async {
+              if (u['role'] == 'client') {
+                final v = await ask('Заморозка (пусто = разморозить)', ['Причина']);
+                if (v != null) run('freeze', {'id': u['id'], 'note': v[0]});
+              } else if (boss && u['role'] == 'staff') {
+                run('fire', {'id': u['id']});
+              }
+            })
+        ]),
+      ];
+    }
+    if (tab == 2) {
+      return [
+        block('Всего на счетах', [title('${sum(d['total'] ?? 0)} R')]),
+        if (boss)
+          big('Лимит перевода', () async {
+            final v = await ask('Лимит одного перевода', ['Сумма']);
+            if (v != null) run('limit', {'amount': int.tryParse(v[0])});
+          }),
+        block('Крупные операции', [for (final s in d['suspicious']) row(Icons.warning_amber, '${sum(s['amount'])} R', s['name'])]),
+        if (boss) block('Журнал', [for (final j in d['journal']) row(Icons.history, j['who'], j['what'])]),
+      ];
+    }
+    return [
+      block('Заявки', [
+        if (d['requests'].isEmpty) const Text('Новых нет', style: TextStyle(color: soft)),
+        for (final r in d['requests'])
+          row(r['kind'] == 'deposit' ? Icons.add : Icons.arrow_upward, '${sum(r['amount'])} R · ${r['name']}', '${r['contact']}',
+              end: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(icon: const Icon(Icons.check), onPressed: () => run('decide', {'id': r['id'], 'ok': true})),
+                IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () async {
+                      final v = await ask('Отклонить', ['Причина']);
+                      if (v != null) run('decide', {'id': r['id'], 'ok': false, 'note': v[0]});
+                    }),
+              ]))
+      ])
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final d = data;
+    final tabs = staffApp
+        ? [(Icons.inbox_outlined, 'Заявки'), (Icons.people_outline, 'Клиенты'), (Icons.account_balance_outlined, 'Банк')]
+        : [(Icons.home_rounded, 'Главная'), (Icons.receipt_long_outlined, 'История'), (Icons.schedule, 'Заявки')];
     return Scaffold(
-        body: SafeArea(
-            child: RefreshIndicator(
-                onRefresh: () async {
-                  if (d != null) await run('home');
-                },
-                child: ListView(padding: const EdgeInsets.all(16), physics: const AlwaysScrollableScrollPhysics(), children: [
-                  Text(staffApp ? 'Орбита · Команда' : 'Орбита', style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900)),
-                  const Text('учебный банк · деньги выдуманные', style: TextStyle(color: soft)),
-                  const SizedBox(height: 16),
-                  if (busy) const LinearProgressIndicator(),
-                  if (d == null) ...[
-                    input(staffApp ? 'Логин' : 'Учебный ID', (s) => login = s.trim()),
-                    input('Пароль', (s) => pass = s),
-                    const SizedBox(height: 14),
-                    button('Войти', () => run('login', {'login': login, 'pass': pass})),
-                  ] else ...[
-                    ...staffApp ? staff(d) : client(d),
-                    TextButton(
-                        onPressed: () => setState(() {
-                              data = null;
-                              token = '';
-                            }),
-                        child: const Text('Выйти')),
-                  ],
-                ]))));
+        body: Container(
+            decoration: const BoxDecoration(
+                gradient: RadialGradient(center: Alignment(-.6, -1), radius: 1.2, colors: [Color(0xFF2B1D5C), Color(0xFF0C0B11)])),
+            child: SafeArea(
+                child: RefreshIndicator(
+                    onRefresh: () async {
+                      if (token.isNotEmpty) await run('home');
+                    },
+                    child: ListView(padding: const EdgeInsets.all(16), physics: const AlwaysScrollableScrollPhysics(), children: [
+                      Row(children: [
+                        Text(staffApp ? 'Орбита Команда' : 'Орбита', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                        const Spacer(),
+                        if (d != null) IconButton(onPressed: logout, icon: const Icon(Icons.logout)),
+                      ]),
+                      const Text('учебный банк · деньги выдуманные', style: TextStyle(color: soft)),
+                      SizedBox(height: 16, child: busy ? const Center(child: LinearProgressIndicator()) : null),
+                      if (d != null)
+                        ...staffApp ? staff(d) : client(d)
+                      else if (token.isNotEmpty) ...[
+                        big('Повторить', () => run('home')),
+                        TextButton(onPressed: logout, child: const Text('Выйти')),
+                      ] else ...[
+                        input('Логин', (s) => login = s.trim()),
+                        input('Пароль', (s) => pass = s),
+                        big('Войти', () => run('login', {'login': login, 'pass': pass})),
+                      ],
+                    ])))),
+        bottomNavigationBar: d == null
+            ? null
+            : NavigationBar(
+                backgroundColor: panel,
+                indicatorColor: pill,
+                selectedIndex: tab,
+                onDestinationSelected: (i) => setState(() => tab = i),
+                destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.$1), label: t.$2)]));
   }
 }
