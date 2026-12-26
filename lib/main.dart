@@ -2,14 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 
-const url = 'https://vowutamdksyqpfubgcjv.supabase.co';
-const apiKey = 'sb_publishable_Vw2oxQjQ1g6IwTpTNurAtA_zambIkEY';
+String server = '';
 
 const staffApp = bool.fromEnvironment('STAFF');
-const panel = Color(0xFF17161F), pill = Color(0xFF242230), soft = Color(0xFF9895A6);
-const accent = Color(0xFF9B7BFF);
+const panel = Color(0xFF1C1C1F), pill = Color(0xFF29292D), soft = Color(0xFF8E8E95);
+const accent = Color(0xFFF26B3A);
 const skins = [
-  [Color(0xFF6A4CFF), Color(0xFFFF5F8F)],
+  [Color(0xFFF26B3A), Color(0xFF9E2F1B)],
   [Color(0xFF0F2A4A), Color(0xFF2FD3C6)],
   [Color(0xFFFF8A4C), Color(0xFF7A1F6B)],
 ];
@@ -22,15 +21,14 @@ bool hidden = false;
 
 void save() {
   try {
-    store.writeAsStringSync(jsonEncode({'token': token, 'skin': skin, 'hidden': hidden}));
+    store.writeAsStringSync(jsonEncode({'token': token, 'skin': skin, 'hidden': hidden, 'server': server}));
   } catch (_) {}
 }
 
 Future<Map> api(String a, [Map p = const {}]) async {
   final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   try {
-    final q = await c.postUrl(Uri.parse('$url/rest/v1/rpc/api'));
-    q.headers.set('apikey', apiKey);
+    final q = await c.postUrl(Uri.parse('http://$server/'));
     q.headers.contentType = ContentType.json;
     q.add(utf8.encode(jsonEncode({'a': a, 't': token, 'p': p})));
     final r = await q.close().timeout(const Duration(seconds: 20));
@@ -41,7 +39,7 @@ Future<Map> api(String a, [Map p = const {}]) async {
   } on String {
     rethrow;
   } catch (e) {
-    throw 'Нет связи с банком';
+    throw 'Нет связи с компьютером ($server): $e';
   } finally {
     c.close();
   }
@@ -51,14 +49,15 @@ void main() {
   try {
     final s = jsonDecode(store.readAsStringSync());
     token = s['token'] ?? '';
+    server = s['server'] ?? '';
     skin = s['skin'] ?? 0;
     hidden = s['hidden'] ?? false;
   } catch (_) {}
   runApp(MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-          colorScheme: const ColorScheme.dark(primary: accent, onPrimary: Colors.white, surface: Color(0xFF0C0B11)),
-          scaffoldBackgroundColor: const Color(0xFF0C0B11),
+          colorScheme: const ColorScheme.dark(primary: accent, onPrimary: Colors.white, surface: Color(0xFF111113)),
+          scaffoldBackgroundColor: const Color(0xFF111113),
           splashFactory: NoSplash.splashFactory),
       home: const Bank()));
 }
@@ -172,7 +171,7 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
       width: double.infinity,
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(26)),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(20)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (t != null) title(t),
         ...children,
@@ -291,8 +290,8 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
           Container(
               width: 96,
               height: 96,
-              decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [accent, Color(0xFFFF5F8F)])),
-              child: const Icon(Icons.rocket_launch_rounded, size: 46)),
+              decoration: const BoxDecoration(shape: BoxShape.circle, color: accent),
+              child: const Icon(Icons.check_rounded, size: 46)),
           const SizedBox(height: 16),
           title(t),
           if (amount != null) Text(amount, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800)),
@@ -335,10 +334,15 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
     final now = DateTime.now();
     var spent = 0, got = 0;
     final days = <String, List<Widget>>{};
+    final week = List.filled(7, 0);
     for (final o in ops) {
       final at = DateTime.parse(o['at']).toLocal();
       final n = o['sum'] as int;
-      if (at.month == now.month && at.year == now.year) n > 0 ? got += n : spent -= n;
+      if (!'${o['title']}'.contains('копилк')) {
+        if (at.month == now.month && at.year == now.year) n > 0 ? got += n : spent -= n;
+        final ago = DateTime.utc(now.year, now.month, now.day).difference(DateTime.utc(at.year, at.month, at.day)).inDays;
+        if (n < 0 && ago >= 0 && ago < 7) week[6 - ago] -= n;
+      }
       days.putIfAbsent(day(at), () => []).add(opRow(o));
     }
     return [
@@ -347,8 +351,40 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
         title('${sum(spent)} R'),
         Text('+${sum(got)} R зачислений', style: const TextStyle(color: Color(0xFF5BE3A8))),
       ]),
+      block('Расходы за 7 дней', [chart(week)]),
       for (final e in days.entries) block(e.key, e.value),
     ];
+  }
+
+  Widget chart(List<int> week) {
+    final top = week.fold(1, (a, b) => b > a ? b : a);
+    const names = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    final today = DateTime.now().weekday - 1;
+    return Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < 7; i++)
+            Expanded(
+                child: Column(children: [
+              FittedBox(child: Text(week[i] == 0 ? '' : sum(week[i]), style: const TextStyle(fontSize: 11))),
+              Container(
+                  height: 4 + 90 * week[i] / top,
+                  margin: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(color: i == 6 ? accent : pill, borderRadius: BorderRadius.circular(6))),
+              Text(names[(today + i + 1) % 7], style: const TextStyle(color: soft, fontSize: 12)),
+            ]))
+        ]));
+  }
+
+  Future<void> piggy(bool put) async {
+    final v = await ask(put ? 'Положить в копилку' : 'Забрать из копилки', ['Сумма']);
+    final n = v == null ? null : int.tryParse(v[0]);
+    if (n != null && await run('save', {'put': put, 'amount': n})) done('Готово', amount: '${sum(n)} R');
+  }
+
+  Future<void> password() async {
+    final v = await ask('Смена пароля', ['Пароль сейчас', 'Пароль новый (от 6 знаков)']);
+    if (v != null && await run('password', {'old': v[0], 'new': v[1]})) done('Пароль изменён');
   }
 
   void profile(Map d) {
@@ -362,12 +398,32 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
               row(Icons.credit_card, last4(d['card']), 'Учебная карта'),
               row(Icons.shield_outlined, d['frozen'] == null ? 'Счёт активен' : 'Счёт заморожен', d['frozen'] ?? ''),
             ]),
+          big('Сменить пароль', () {
+            Navigator.pop(c);
+            password();
+          }),
           big('Выйти из аккаунта', () {
             Navigator.pop(c);
             logout();
           }),
         ]));
   }
+
+  Widget tile(IconData i, String mark, Object? money, String name, VoidCallback f) => GestureDetector(
+      onTap: f,
+      child: Container(
+          width: 170,
+          margin: const EdgeInsets.only(right: 10),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(20)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Icon(i, color: accent), const SizedBox(width: 8), Text(mark, style: const TextStyle(color: soft))]),
+            const Spacer(),
+            FittedBox(
+                child: Text(hidden ? '••••' : '${sum(money)} R',
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
+            Text(name, style: const TextStyle(color: soft)),
+          ])));
 
   Widget action(IconData i, String t, VoidCallback f) => Expanded(
       child: GestureDetector(
@@ -390,7 +446,8 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
     return [
       const Text('В кошельке', style: TextStyle(color: soft)),
       Row(children: [
-        Text(hidden ? '••••••' : '${sum(d['balance'])} R', style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w800)),
+        Text(hidden ? '••••••' : '${sum(d['balance'] + d['savings'])} R',
+            style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
         const Spacer(),
         IconButton(
             onPressed: () => setState(() {
@@ -399,7 +456,20 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
                 }),
             icon: Icon(hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined)),
       ]),
-      GestureDetector(onTap: () => openCard(d), child: cardFace(d)),
+      const SizedBox(height: 8),
+      SizedBox(
+          height: 150,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            tile(Icons.credit_card, last4(d['card']), d['balance'], 'Карта', () => openCard(d)),
+            tile(Icons.savings_outlined, 'копилка', d['savings'], 'Накопления', () async {
+              final put = await sheet<bool>((c) => Column(children: [
+                    title('Копилка'),
+                    big('Положить', () => Navigator.pop(c, true)),
+                    big('Забрать', () => Navigator.pop(c, false)),
+                  ]));
+              if (put != null) piggy(put);
+            }),
+          ])),
       const SizedBox(height: 8),
       Row(children: [
         action(Icons.add, 'Пополнить', () => request('deposit')),
@@ -476,8 +546,6 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
         : [(Icons.home_rounded, 'Главная'), (Icons.receipt_long_outlined, 'История'), (Icons.schedule, 'Заявки')];
     return Scaffold(
         body: Container(
-            decoration: const BoxDecoration(
-                gradient: RadialGradient(center: Alignment(-.6, -1), radius: 1.2, colors: [Color(0xFF2B1D5C), Color(0xFF0C0B11)])),
             child: SafeArea(
                 child: RefreshIndicator(
                     onRefresh: () async {
@@ -485,6 +553,8 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
                     },
                     child: ListView(padding: const EdgeInsets.all(16), physics: const AlwaysScrollableScrollPhysics(), children: [
                       Row(children: [
+                        CustomPaint(size: const Size(34, 34), painter: Orbit()),
+                        const SizedBox(width: 10),
                         Text(staffApp ? 'Орбита Команда' : 'Орбита', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
                         const Spacer(),
                         if (d != null) IconButton(onPressed: () => profile(d), icon: const Icon(Icons.account_circle, size: 32)),
@@ -497,6 +567,15 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
                         big('Повторить', () => run('home')),
                         TextButton(onPressed: logout, child: const Text('Выйти')),
                       ] else ...[
+                        TextFormField(
+                            initialValue: server,
+                            autocorrect: false,
+                            keyboardType: TextInputType.url,
+                            decoration: const InputDecoration(labelText: 'Адрес компьютера, например 192.168.1.5:8000'),
+                            onChanged: (s) {
+                              server = s.trim().replaceAll('http://', '').replaceAll(',', '.').replaceAll('/', '');
+                              save();
+                            }),
                         input('Логин', (s) => login = s.trim()),
                         input('Пароль', (s) => pass = s),
                         big('Войти', () => run('login', {'login': login, 'pass': pass})),
@@ -511,4 +590,26 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
                 onDestinationSelected: (i) => setState(() => tab = i),
                 destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.$1), label: t.$2)]));
   }
+}
+
+/// Значок «Орбиты».
+class Orbit extends CustomPainter {
+  @override
+  void paint(Canvas c, Size s) {
+    final mid = s.center(Offset.zero);
+    c.drawCircle(mid, s.width * .17, Paint()..color = accent);
+    c.save();
+    c.translate(mid.dx, mid.dy);
+    c.rotate(-.7);
+    c.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: s.width, height: s.height * .45),
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2);
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(Orbit old) => false;
 }
