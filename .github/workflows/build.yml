@@ -1,5 +1,7 @@
 name: Build IPA
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   ipa:
     runs-on: macos-15
@@ -22,12 +24,42 @@ jobs:
             sed -i '' 's/com\.example\.orbita/com.example.orbita.staff/g' ios/Runner.xcodeproj/project.pbxproj
           fi
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $NAME" ios/Runner/Info.plist
+      - name: Название кнопки входа и значок
+        run: |
+          sed -i '' "s/'Учебный ID (выдуманный)'/'Логин (придумайте)'/; s/'Учебный ID'/'Логин'/" lib/main.dart
+          cat > icon.py <<'PY'
+          import math, struct, sys, zlib
+          staff = sys.argv[1] == 'staff'
+          a, b = ((0,150,136),(30,60,160)) if staff else ((106,76,255),(255,95,143))
+          n = 1024
+          rows = bytearray()
+          for y in range(n):
+              rows.append(0)
+              for x in range(n):
+                  dx, dy = x-512, y-512
+                  u, v = (dx-dy)*0.707, (dx+dy)*0.707
+                  ring = abs(math.hypot(u/380, v/170)-1) < 0.11
+                  white = ring or math.hypot(dx, dy) < 135
+                  t = (x+y)/2046
+                  rows.extend((255,255,255) if white else [int(p+(q-p)*t) for p,q in zip(a,b)])
+          def chunk(k, d):
+              return struct.pack('>I', len(d))+k+d+struct.pack('>I', zlib.crc32(k+d))
+          open('icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('>IIBBBBB',n,n,8,2,0,0,0))+chunk(b'IDAT', zlib.compress(bytes(rows)))+chunk(b'IEND', b''))
+          PY
+          python3 icon.py ${{ matrix.app }}
+          for f in ios/Runner/Assets.xcassets/AppIcon.appiconset/*.png; do
+            S=$(sips -g pixelWidth "$f" | awk '/pixelWidth/{print $2}')
+            sips -z $S $S icon.png --out "$f" >/dev/null
+          done
       - run: flutter build ios --release --no-codesign --dart-define=STAFF=${{ matrix.app == 'staff' }}
       - run: |
           mkdir Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry Orbita-${{ matrix.app }}.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Orbita-${{ matrix.app }}
-          path: Orbita-${{ matrix.app }}.ipa
+      - name: Опубликовать IPA без архива
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=build-${{ github.run_number }}
+          gh release create $TAG --title "Орбита $TAG" --notes "Учебный банк" || true
+          gh release upload $TAG Orbita-${{ matrix.app }}.ipa --clobber
