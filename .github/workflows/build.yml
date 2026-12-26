@@ -17,41 +17,6 @@ jobs:
         with:
           flutter-version: '3.27.4'
       - run: flutter create --platforms=ios --project-name orbita .
-      - run: flutter pub add cupertino_http
-      - name: Исправить связь
-        run: |
-          cat > fix.py <<'PY'
-          p = 'lib/main.dart'
-          s = open(p, encoding='utf-8').read()
-          new = r'''Future<Map> api(String a, [Map p = const {}]) async {
-            final c = CupertinoClient.defaultSessionConfiguration();
-            try {
-              final r = await c.post(Uri.parse('$url/rest/v1/rpc/api'),
-                  headers: {'apikey': apiKey, 'Content-Type': 'application/json'},
-                  body: utf8.encode(jsonEncode({'a': a, 't': token, 'p': p}))).timeout(const Duration(seconds: 20));
-              final j = jsonDecode(utf8.decode(r.bodyBytes));
-              if (r.statusCode != 200) throw '${j['message']}';
-              if (j['error'] != null) throw '${j['error']}';
-              return j;
-            } on String {
-              rethrow;
-            } catch (e) {
-              throw 'Нет связи: $e';
-            } finally {
-              c.close();
-            }
-          }
-
-          '''
-          start = s.index('Future<Map> api(')
-          end = s.index('void main()')
-          s = s[:start] + new + s[end:]
-          imp = "import 'package:cupertino_http/cupertino_http.dart';\n"
-          if imp.strip() not in s:
-              s = imp + s
-          open(p, 'w', encoding='utf-8').write(s)
-          PY
-          python3 fix.py
       - run: |
           NAME="Орбита"
           if [ "${{ matrix.app }}" = staff ]; then
@@ -59,6 +24,8 @@ jobs:
             sed -i '' 's/com\.example\.orbita/com.example.orbita.staff/g' ios/Runner.xcodeproj/project.pbxproj
           fi
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $NAME" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Нужно для связи с вашим компьютером" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" ios/Runner/Info.plist
       - name: Значок
         run: |
           cat > icon.py <<'PY'
