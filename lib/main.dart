@@ -232,17 +232,51 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
   }
 
   Future<void> transfer() async {
-    final v = await ask('Перевод по номеру карты', ['Номер карты', 'Сумма']);
-    final n = v == null ? null : int.tryParse(v[1]);
-    if (v == null || !mounted) return;
-    if (n == null || n < 1 || v[0].length < 4) return say('Проверьте номер и сумму');
-    final yes = await sheet<bool>((c) => Column(children: [
-          title('Подтверждение'),
-          row(Icons.credit_card, spaced(v[0].replaceAll(' ', '')), 'Карта получателя'),
-          row(Icons.payments_outlined, '${sum(n)} R', 'Сумма'),
-          big('Перевести', () => Navigator.pop(c, true)),
-        ]));
-    if (yes == true && await run('transfer', {'card': v[0], 'amount': n})) done('Перевод выполнен');
+    final balance = data!['balance'] as int;
+    final to = TextEditingController(), amount = TextEditingController();
+    final yes = await sheet<bool>((c) => StatefulBuilder(builder: (c, set) {
+          final n = int.tryParse(amount.text) ?? 0;
+          final ok = n > 0 && n <= balance && to.text.replaceAll(' ', '').length == 16;
+          Widget box(String label, Widget child) => block(null, [Text(label, style: const TextStyle(color: soft)), child]);
+          return Column(children: [
+            title('Перевод по карте'),
+            TextField(
+                controller: amount,
+                onChanged: (_) => set(() {}),
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 46, fontWeight: FontWeight.w800),
+                decoration: const InputDecoration(hintText: '0 R', border: InputBorder.none)),
+            Text(n > balance ? 'Недостаточно средств' : 'Комиссия 0 R',
+                style: TextStyle(color: n > balance ? Colors.redAccent : soft)),
+            box('Откуда', Text('${sum(balance)} R · ${last4(data!['card'])}', style: const TextStyle(fontSize: 20))),
+            box(
+                'Куда',
+                TextField(
+                    controller: to,
+                    onChanged: (_) => set(() {}),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(hintText: 'Номер карты, 16 цифр', border: InputBorder.none))),
+            Wrap(spacing: 8, children: [
+              for (final q in [100, 500, 1000, balance])
+                ActionChip(
+                    label: Text(q == balance ? 'Вся сумма' : '${sum(q)} R'),
+                    onPressed: () => set(() => amount.text = '$q'))
+            ]),
+            Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: FilledButton(
+                        onPressed: ok ? () => Navigator.pop(c, true) : null, child: Text('Перевести ${sum(n)} R')))),
+          ]);
+        }));
+    final n = int.tryParse(amount.text);
+    final card = to.text.replaceAll(' ', '');
+    if (yes == true && await run('transfer', {'card': card, 'amount': n})) {
+      done('Перевод доставлен', amount: '${sum(n)} R', note: 'На карту ${last4(card)}', again: transfer);
+    }
   }
 
   Future<void> request(String kind) async {
@@ -251,13 +285,87 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
     if (await run('request', {'kind': kind, 'amount': int.tryParse(v[0]), 'contact': v[1]})) done('Заявка отправлена');
   }
 
-  void done(String t) {
+  void done(String t, {String? amount, String? note, VoidCallback? again}) {
     if (!mounted) return;
     sheet((c) => Column(children: [
-          const Icon(Icons.check_circle_rounded, size: 90, color: accent),
-          const SizedBox(height: 12),
+          Container(
+              width: 96,
+              height: 96,
+              decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [accent, Color(0xFFFF5F8F)])),
+              child: const Icon(Icons.rocket_launch_rounded, size: 46)),
+          const SizedBox(height: 16),
           title(t),
+          if (amount != null) Text(amount, style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800)),
+          if (note != null) Text(note, style: const TextStyle(color: soft)),
+          if (again != null)
+            TextButton(
+                onPressed: () {
+                  Navigator.pop(c);
+                  again();
+                },
+                child: const Text('Перевести ещё')),
           big('На главную', () => Navigator.pop(c)),
+        ]));
+  }
+
+  String day(DateTime d) {
+    final now = DateTime.now();
+    final diff = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inHours;
+    return diff < 12 ? 'Сегодня' : diff < 36 ? 'Вчера' : '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+  }
+
+  Widget opRow(Map o) {
+    final at = DateTime.parse(o['at']).toLocal();
+    final n = o['sum'] as int;
+    final money = '${n > 0 ? '+' : '−'}${sum(n.abs())} R';
+    return row(n > 0 ? Icons.south_west : Icons.north_east, o['title'], day(at),
+        end: Text(money, style: TextStyle(fontSize: 16, color: n > 0 ? const Color(0xFF5BE3A8) : Colors.white)),
+        tap: () => sheet((c) => Column(children: [
+              title(o['title']),
+              Text(money, style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w800)),
+              block('Подробности', [
+                row(Icons.event, 'Дата и время', '${day(at)}, ${at.hour}:${at.minute.toString().padLeft(2, '0')}'),
+                row(Icons.check_circle_outline, 'Статус', 'Выполнено'),
+              ]),
+              big('Понятно', () => Navigator.pop(c)),
+            ])));
+  }
+
+  List<Widget> feed(List ops) {
+    final now = DateTime.now();
+    var spent = 0, got = 0;
+    final days = <String, List<Widget>>{};
+    for (final o in ops) {
+      final at = DateTime.parse(o['at']).toLocal();
+      final n = o['sum'] as int;
+      if (at.month == now.month && at.year == now.year) n > 0 ? got += n : spent -= n;
+      days.putIfAbsent(day(at), () => []).add(opRow(o));
+    }
+    return [
+      block(null, [
+        const Text('Расходы за месяц', style: TextStyle(color: soft)),
+        title('${sum(spent)} R'),
+        Text('+${sum(got)} R зачислений', style: const TextStyle(color: Color(0xFF5BE3A8))),
+      ]),
+      for (final e in days.entries) block(e.key, e.value),
+    ];
+  }
+
+  void profile(Map d) {
+    final name = d['name'] ?? (d['role'] == 'manager' ? 'Менеджер' : 'Сотрудник');
+    sheet((c) => Column(children: [
+          CircleAvatar(radius: 44, backgroundColor: accent, child: Text('$name'.substring(0, 1), style: const TextStyle(fontSize: 36))),
+          const SizedBox(height: 10),
+          title('$name'),
+          if (d['card'] != null)
+            block('Мои данные', [
+              row(Icons.credit_card, last4(d['card']), 'Учебная карта'),
+              row(Icons.shield_outlined, d['frozen'] == null ? 'Счёт активен' : 'Счёт заморожен', d['frozen'] ?? ''),
+            ]),
+          big('Выйти из аккаунта', () {
+            Navigator.pop(c);
+            logout();
+          }),
         ]));
   }
 
@@ -271,19 +379,13 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
               child: Column(children: [Icon(i), const SizedBox(height: 6), Text(t)]))));
 
   List<Widget> client(Map d) {
-    final history = [
-      for (final o in d['ops'])
-        row(o['sum'] > 0 ? Icons.south_west : Icons.north_east, o['title'], '${o['at']}'.substring(0, 10),
-            end: Text('${o['sum'] > 0 ? '+' : '−'}${sum(o['sum'].abs())} R',
-                style: TextStyle(fontSize: 16, color: o['sum'] > 0 ? const Color(0xFF5BE3A8) : Colors.white)))
-    ];
     final requests = [
       for (final r in d['requests'])
         row(r['status'] == 'wait' ? Icons.schedule : r['status'] == 'done' ? Icons.check : Icons.close,
             '${r['kind'] == 'deposit' ? 'Пополнение' : 'Вывод'} · ${sum(r['amount'])} R',
             r['status'] == 'wait' ? 'Ждёт сотрудника' : r['status'] == 'done' ? 'Выполнена' : 'Отклонена: ${r['note'] ?? ''}')
     ];
-    if (tab == 1) return [block('История', history)];
+    if (tab == 1) return feed(d['ops']);
     if (tab == 2) return [block('Заявки', requests)];
     return [
       const Text('В кошельке', style: TextStyle(color: soft)),
@@ -305,7 +407,7 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
         action(Icons.arrow_upward, 'Вывести', () => request('withdraw')),
       ]),
       if (d['frozen'] != null) block(null, [row(Icons.lock_outline, 'Счёт заморожен', d['frozen'])]),
-      block('История', history.isEmpty ? [const Text('Пока пусто', style: TextStyle(color: soft))] : history.take(3).toList()),
+      block('История', d['ops'].isEmpty ? [const Text('Пока пусто', style: TextStyle(color: soft))] : [for (final o in d['ops'].take(3)) opRow(o)]),
     ];
   }
 
@@ -385,7 +487,7 @@ class _BankState extends State<Bank> with WidgetsBindingObserver {
                       Row(children: [
                         Text(staffApp ? 'Орбита Команда' : 'Орбита', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
                         const Spacer(),
-                        if (d != null) IconButton(onPressed: logout, icon: const Icon(Icons.logout)),
+                        if (d != null) IconButton(onPressed: () => profile(d), icon: const Icon(Icons.account_circle, size: 32)),
                       ]),
                       const Text('учебный банк · деньги выдуманные', style: TextStyle(color: soft)),
                       SizedBox(height: 16, child: busy ? const Center(child: LinearProgressIndicator()) : null),
