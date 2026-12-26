@@ -1,0 +1,33 @@
+name: Build IPA
+on: workflow_dispatch
+jobs:
+  ipa:
+    runs-on: macos-15
+    strategy:
+      matrix:
+        app: [client, staff]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+      - run: flutter create --platforms=ios --project-name orbita .
+      - run: |
+          NAME="Орбита"
+          if [ "${{ matrix.app }}" = staff ]; then
+            NAME="Орбита Команда"
+            sed -i '' 's/com\.example\.orbita/com.example.orbita.staff/g' ios/Runner.xcodeproj/project.pbxproj
+          fi
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $NAME" ios/Runner/Info.plist
+      - run: flutter build ios --release --no-codesign --dart-define=STAFF=${{ matrix.app == 'staff' }}
+      - run: |
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry Orbita-${{ matrix.app }}.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Orbita-${{ matrix.app }}
+          path: Orbita-${{ matrix.app }}.ipa
