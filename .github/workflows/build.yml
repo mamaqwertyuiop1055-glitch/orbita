@@ -27,6 +27,7 @@ jobs:
       - name: Название кнопки входа и значок
         run: |
           sed -i '' "s/'Учебный ID (выдуманный)'/'Логин (придумайте)'/; s/'Учебный ID'/'Логин'/" lib/main.dart
+          sed -i '' "s/} catch (_) {/} catch (e) {/; s/throw 'Нет связи с банком';/throw 'Нет связи: \$e';/" lib/main.dart
           cat > icon.py <<'PY'
           import math, struct, sys, zlib
           staff = sys.argv[1] == 'staff'
